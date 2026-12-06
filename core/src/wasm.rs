@@ -31,6 +31,11 @@ impl Frame {
         self.img.data.clone()
     }
 
+    /// Composites over white and drops transparency (for JPEG export).
+    pub fn flatten_on_white(&mut self) {
+        self.img.flatten_on_white();
+    }
+
     /// 1024 bins: R, G, B, luma (256 each).
     pub fn histogram(&self) -> Vec<u32> {
         histogram(&self.img)

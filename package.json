@@ -1,0 +1,28 @@
+{
+  "name": "kadr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first photo editor: Rust compiled to WebAssembly, runs entirely in the browser.",
+  "license": "MIT",
+  "scripts": {
+    "wasm": "bash scripts/build-wasm.sh",
+    "dev": "vite",
+    "build": "npm run wasm && npm run typecheck && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "lint": "eslint src e2e scripts",
+    "test:rust": "cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check",
+    "bench": "cargo run --release --example bench -p kadr-core",
+    "bench:wasm": "bash scripts/build-wasm.sh node && node scripts/bench-wasm.mjs",
+    "e2e": "node e2e/smoke.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "playwright-core": "^1.65.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.1"
+  }
+}

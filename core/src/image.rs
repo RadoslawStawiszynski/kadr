@@ -58,6 +58,20 @@ impl Image {
         ]
     }
 
+    /// Composites over opaque white and makes the image fully opaque (used for JPEG export).
+    pub fn flatten_on_white(&mut self) {
+        for p in self.data.as_chunks_mut::<4>().0.iter_mut() {
+            let a = p[3] as u32;
+            if a == 255 {
+                continue;
+            }
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * a + 255 * (255 - a) + 127) / 255) as u8;
+            }
+            p[3] = 255;
+        }
+    }
+
     /// Longest side in pixels.
     pub fn max_dim(&self) -> usize {
         self.width.max(self.height)
@@ -102,6 +116,16 @@ pub mod testutil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flatten_on_white_composites() {
+        let mut img =
+            Image::new(3, 1, vec![10, 20, 30, 255, 0, 0, 0, 0, 100, 100, 100, 128]).unwrap();
+        img.flatten_on_white();
+        assert_eq!(img.px(0, 0), [10, 20, 30, 255]);
+        assert_eq!(img.px(1, 0), [255, 255, 255, 255]);
+        assert_eq!(img.px(2, 0), [177, 177, 177, 255]);
+    }
 
     #[test]
     fn rejects_bad_buffer() {
