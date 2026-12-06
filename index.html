@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kadr: edytor zdjęć w przeglądarce, Rust + WebAssembly</title>
+  <meta name="description" content="Kadr: prywatny edytor zdjęć. Obróbka w Rust skompilowanym do WebAssembly, zdjęcia nigdzie nie są wysyłane." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141418'/%3E%3Cpath d='M9 5v18h18M23 27V9H5' fill='none' stroke='%23f2b04c' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+<div id="app" class="app" data-state="empty">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M9 5v18h18M23 27V9H5" fill="none" stroke="#f2b04c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <h1>Kadr</h1><span class="tagline" data-i18n="app.tagline"></span>
+    </div>
+    <div class="actions">
+      <button id="btn-open" class="btn" type="button"><span id="ic-open"></span><span class="lbl" data-i18n="app.open"></span></button>
+      <input id="file-input" type="file" accept="image/*" hidden />
+      <span class="sep"></span>
+      <button id="btn-undo" class="btn icon" type="button" data-i18n-title="app.undo"></button>
+      <button id="btn-redo" class="btn icon" type="button" data-i18n-title="app.redo"></button>
+      <button id="btn-compare" class="btn icon" type="button" aria-pressed="false" data-i18n-title="app.compare"></button>
+      <button id="btn-crop" class="btn icon" type="button" aria-pressed="false" data-i18n-title="app.crop"></button>
+      <span class="sep"></span>
+      <button id="btn-export" class="btn primary" type="button"><span id="ic-export"></span><span class="lbl" data-i18n="app.export"></span></button>
+      <button id="btn-lang" class="btn small" type="button">EN</button>
+      <button id="btn-help" class="btn icon" type="button" data-i18n-title="app.help"></button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="panel left" aria-labelledby="h-history">
+      <h2 id="h-history" data-i18n="hist.history"></h2>
+      <ol id="history" class="history"></ol>
+    </aside>
+
+    <section class="stage" id="stage" aria-label="Podgląd">
+      <div class="empty" id="empty">
+        <div class="empty-card">
+          <div class="empty-ic" id="ic-image"></div>
+          <h2 data-i18n="empty.title"></h2>
+          <p class="muted" data-i18n="empty.sub"></p>
+          <div class="btn-row center">
+            <button id="btn-pick" class="btn primary" type="button" data-i18n="empty.pick"></button>
+            <button id="btn-sample" class="btn" type="button" data-i18n="empty.sample"></button>
+          </div>
+          <ul class="privacy">
+            <li><span class="shield"></span><span data-i18n="empty.p1"></span></li>
+            <li><span class="shield"></span><span data-i18n="empty.p2"></span></li>
+            <li><span class="shield"></span><span data-i18n="empty.p3"></span></li>
+          </ul>
+          <p class="muted tiny" data-i18n="empty.fmt"></p>
+        </div>
+      </div>
+      <div class="frame" id="frame" hidden>
+        <canvas id="cv-before" aria-hidden="true"></canvas>
+        <canvas id="cv-after"></canvas>
+        <div class="tag tag-before" hidden id="tag-before" data-i18n="cmp.before"></div>
+        <div class="tag tag-after" hidden id="tag-after" data-i18n="cmp.after"></div>
+        <div class="split" id="split" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" hidden><span class="knob"></span></div>
+      </div>
+      <div class="stage-bar" id="stage-bar" hidden>
+        <span id="info-dims"></span>
+        <button id="info-exif" class="chip-btn" type="button"></button>
+      </div>
+      <div class="crop-bar" id="crop-bar" hidden>
+        <span class="muted" data-i18n="g.cropHint"></span>
+        <button id="crop-apply" class="btn primary small" type="button" data-i18n="g.apply"></button>
+        <button id="crop-cancel" class="btn small" type="button" data-i18n="g.cancel"></button>
+      </div>
+      <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busy-text"></span></div>
+      <div class="dropveil" id="dropveil" hidden><span data-i18n="app.drop"></span></div>
+    </section>
+
+    <aside class="panel right" aria-label="Narzędzia">
+      <div class="hist-box">
+        <div class="hist-head"><h2 data-i18n="hist.title"></h2><span class="muted tiny" data-i18n="hist.legend"></span></div>
+        <canvas id="hist" aria-hidden="true"></canvas>
+      </div>
+      <div id="controls-host"></div>
+    </aside>
+  </main>
+
+  <dialog id="dlg-export" aria-labelledby="x-title">
+    <form method="dialog" id="x-form" class="dlg">
+      <div class="dlg-head"><h2 id="x-title" data-i18n="x.title"></h2><button type="button" class="btn icon" id="x-close" data-i18n-title="app.close"></button></div>
+      <div class="dlg-body" id="x-body"></div>
+    </form>
+  </dialog>
+  <dialog id="dlg-help" aria-labelledby="help-title">
+    <div class="dlg">
+      <div class="dlg-head"><h2 id="help-title" data-i18n="help.title"></h2><button type="button" class="btn icon" id="help-close" data-i18n-title="app.close"></button></div>
+      <div class="dlg-body" id="help-body"></div>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

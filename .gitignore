@@ -5,3 +5,4 @@ src/wasm/
 *.log
 .DS_Store
 e2e/.tmp/
+e2e/.tmp-*

@@ -6,7 +6,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    languageOptions: { globals: { console: 'readonly', process: 'readonly', document: 'readonly', window: 'readonly' } },
-    rules: { '@typescript-eslint/no-non-null-assertion': 'off' },
+    languageOptions: { globals: { setTimeout: 'readonly', console: 'readonly', performance: 'readonly', process: 'readonly', document: 'readonly', window: 'readonly' } },
+    rules: { '@typescript-eslint/no-non-null-assertion': 'off', 'no-undef': 'off' },
   },
 );
