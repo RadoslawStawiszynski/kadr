@@ -9,6 +9,7 @@ pub mod curves;
 pub mod geometry;
 pub mod histogram;
 pub mod image;
+pub mod levels;
 pub mod pipeline;
 pub mod resize;
 pub mod sharpen;
