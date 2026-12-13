@@ -4,6 +4,7 @@
 //! `t = clamp((v - black) / (white - black), 0, 1)`, then `t = t.powf(1.0 / gamma)`,
 //! output = `round(t * 255)`.
 
+use crate::histogram;
 use crate::image::Image;
 
 /// Applies a levels (black/white point + gamma) adjustment to the RGB channels in place.
@@ -27,6 +28,23 @@ pub fn levels(img: &mut Image, black: u8, white: u8, gamma: f32) {
         px[0] = lut[px[0] as usize];
         px[1] = lut[px[1] as usize];
         px[2] = lut[px[2] as usize];
+    }
+}
+
+/// Computes automatic black/white points from the luma channel.
+///
+/// Uses percentiles of the luma histogram at `clip` and `1 - clip` (clamped to
+/// 0.0–0.2). Returns `(0, 255)` if the result does not satisfy `black < white`
+/// (e.g. a solid-colour image).
+pub fn auto_levels(img: &Image, clip: f32) -> (u8, u8) {
+    let clip = clip.clamp(0.0, 0.2);
+    let hist = histogram::histogram(img);
+    let black = histogram::percentile(&hist, 3, clip);
+    let white = histogram::percentile(&hist, 3, 1.0 - clip);
+    if black < white {
+        (black, white)
+    } else {
+        (0, 255)
     }
 }
 
@@ -72,5 +90,37 @@ mod tests {
         let mut img = Image::filled(4, 3, [100, 150, 200, 77]);
         levels(&mut img, 20, 230, 1.5);
         assert!(img.data.chunks(4).all(|p| p[3] == 77));
+    }
+
+    #[test]
+    fn auto_levels_on_low_contrast() {
+        // 51 grayscale pixels with values 100..=150 (luma == value for gray)
+        let w = 51;
+        let mut data = Vec::with_capacity(w * 4);
+        for v in 100..=150u8 {
+            data.extend_from_slice(&[v, v, v, 255]);
+        }
+        let img = Image::new(w, 1, data).unwrap();
+        let (black, white) = auto_levels(&img, 0.05);
+        assert!((black as i32 - 100).unsigned_abs() <= 5, "black={black}");
+        assert!((white as i32 - 150).unsigned_abs() <= 5, "white={white}");
+        assert!(black < white);
+
+        // After stretching, luma should span nearly the full 0..255 range
+        let mut img2 = img.clone();
+        levels(&mut img2, black, white, 1.0);
+        let h = histogram::histogram(&img2);
+        let luma = &h[768..1024];
+        let min_luma = luma.iter().position(|&c| c > 0).unwrap();
+        let max_luma = luma.iter().rposition(|&c| c > 0).unwrap();
+        assert!(min_luma <= 5, "min_luma={min_luma}");
+        assert!(max_luma >= 250, "max_luma={max_luma}");
+    }
+
+    #[test]
+    fn auto_levels_on_solid_image_is_neutral() {
+        let img = Image::filled(10, 10, [128, 128, 128, 255]);
+        let (black, white) = auto_levels(&img, 0.05);
+        assert_eq!((black, white), (0, 255));
     }
 }
