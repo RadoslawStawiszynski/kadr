@@ -9,12 +9,16 @@ use crate::color::{apply_color, ColorParams, Mono};
 use crate::curves::Curves;
 use crate::geometry::{crop_norm, flip_h, flip_v, rotate90};
 use crate::image::Image;
+use crate::levels::levels;
 use crate::resize::resize_to_width;
 use crate::sharpen::unsharp_mask;
 use crate::vignette::vignette;
 
 /// Number of floats expected by [`Params::from_slice`].
 pub const PARAM_COUNT: usize = 22;
+
+/// Number of floats expected by [`Params::from_slice`] when levels are included.
+pub const PARAM_COUNT_V2: usize = 25;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
@@ -36,6 +40,12 @@ pub struct Params {
     pub vignette_feather: f32,
     /// Output width in pixels; 0 keeps the cropped size.
     pub resize_width: u32,
+    /// Levels black point (input level mapped to 0).
+    pub levels_black: u8,
+    /// Levels white point (input level mapped to 255).
+    pub levels_white: u8,
+    /// Levels output gamma (1.0 = linear).
+    pub levels_gamma: f32,
 }
 
 impl Default for Params {
@@ -54,6 +64,9 @@ impl Default for Params {
             vignette_midpoint: 0.5,
             vignette_feather: 0.5,
             resize_width: 0,
+            levels_black: 0,
+            levels_white: 255,
+            levels_gamma: 1.0,
         }
     }
 }
@@ -63,11 +76,39 @@ impl Params {
     /// `[rotate, flipH, flipV, cropX, cropY, cropW, cropH, exposure, contrast, saturation,
     ///  temperature, tint, monoMode, monoAmount, sharpenAmount, sharpenRadius, sharpenThreshold,
     ///  blur, vignetteAmount, vignetteMidpoint, vignetteFeather, resizeWidth]`.
+    ///
+    /// A 25-element slice appends `levelsBlack`, `levelsWhite`, `levelsGamma`.
     pub fn from_slice(s: &[f32]) -> Result<Self, String> {
-        if s.len() != PARAM_COUNT {
-            return Err(format!("expected {PARAM_COUNT} params, got {}", s.len()));
+        let len = s.len();
+        if len != PARAM_COUNT && len != PARAM_COUNT_V2 {
+            return Err(format!(
+                "expected {PARAM_COUNT} or {PARAM_COUNT_V2} params, got {len}"
+            ));
         }
         let f = |i: usize| if s[i].is_finite() { s[i] } else { 0.0 };
+        let (levels_black, levels_white, levels_gamma) = if len == PARAM_COUNT_V2 {
+            let b = s[22];
+            let w = s[23];
+            let g = s[24];
+            let black = if b.is_finite() {
+                b.clamp(0.0, 255.0) as u8
+            } else {
+                0
+            };
+            let white = if w.is_finite() {
+                w.clamp(0.0, 255.0) as u8
+            } else {
+                255
+            };
+            let gamma = if g.is_finite() {
+                g.clamp(0.1, 10.0)
+            } else {
+                1.0
+            };
+            (black, white, gamma)
+        } else {
+            (0, 255, 1.0)
+        };
         Ok(Self {
             rotate: (f(0).round() as i64).rem_euclid(4) as u8,
             flip_h: f(1) >= 0.5,
@@ -94,6 +135,9 @@ impl Params {
             vignette_midpoint: f(19),
             vignette_feather: f(20),
             resize_width: f(21).max(0.0) as u32,
+            levels_black,
+            levels_white,
+            levels_gamma,
         })
     }
 }
@@ -128,6 +172,7 @@ pub fn render(src: &Image, p: &Params, curves: &Curves) -> Image {
         img = resize_to_width(&img, p.resize_width as usize);
     }
     apply_color(&mut img, &p.color, curves);
+    levels(&mut img, p.levels_black, p.levels_white, p.levels_gamma);
     let long = img.max_dim() as f32;
     gaussian_blur(&mut img, p.blur / 1000.0 * long);
     unsharp_mask(
@@ -163,6 +208,46 @@ mod tests {
     #[test]
     fn neutral_params_are_default() {
         assert_eq!(Params::from_slice(&neutral()).unwrap(), Params::default());
+    }
+
+    #[test]
+    fn from_slice_accepts_22_and_25() {
+        let p22 = Params::from_slice(&neutral()).unwrap();
+        assert_eq!(
+            (p22.levels_black, p22.levels_white, p22.levels_gamma),
+            (0, 255, 1.0)
+        );
+
+        let mut v = neutral();
+        v.extend_from_slice(&[10.0, 200.0, 2.0]);
+        let p25 = Params::from_slice(&v).unwrap();
+        assert_eq!(
+            (p25.levels_black, p25.levels_white, p25.levels_gamma),
+            (10, 200, 2.0)
+        );
+
+        let mut v = neutral();
+        v.extend_from_slice(&[-5.0, 300.0, f32::NAN]);
+        let p = Params::from_slice(&v).unwrap();
+        assert_eq!(
+            (p.levels_black, p.levels_white, p.levels_gamma),
+            (0, 255, 1.0)
+        );
+
+        assert!(Params::from_slice(&[0.0; 24]).is_err());
+    }
+
+    #[test]
+    fn levels_in_pipeline_change_pixels() {
+        let src = Image::filled(3, 1, [50, 125, 200, 255]);
+        let p = Params {
+            levels_black: 50,
+            levels_white: 200,
+            ..Default::default()
+        };
+        let out = render(&src, &p, &Curves::default());
+        assert_eq!(out.px(0, 0), [0, 128, 255, 255]);
+        assert_ne!(out.data, src.data);
     }
 
     #[test]
