@@ -3,8 +3,10 @@
 use wasm_bindgen::prelude::*;
 
 use crate::curves::Curves;
+use crate::geometry::rotate_any;
 use crate::histogram::histogram;
 use crate::image::Image;
+use crate::levels::auto_levels;
 use crate::pipeline::{render, Params, PARAM_COUNT};
 use crate::resize::fit_within;
 
@@ -81,9 +83,36 @@ impl Engine {
             img: render(&self.src, &p, &Curves::from_slice(curves)),
         })
     }
+
+    /// Computes automatic black/white points from the source image's luma histogram.
+    ///
+    /// Returns a two-element array `[black, white]` (each 0–255).
+    #[wasm_bindgen(js_name = autoLevels)]
+    pub fn auto_levels(&self, clip: f32) -> Vec<u8> {
+        let (b, w) = auto_levels(&self.src, clip);
+        vec![b, w]
+    }
 }
 
 #[wasm_bindgen]
 pub fn param_count() -> u32 {
     PARAM_COUNT as u32
+}
+
+/// Rotates an RGBA image clockwise by `degrees` around its centre, enlarging the
+/// canvas so the entire rotated image fits. Pixels outside the source are filled
+/// with transparent black `[0, 0, 0, 0]`.
+///
+/// Returns a `JsError` if `rgba` does not contain exactly `width * height * 4` bytes.
+#[wasm_bindgen(js_name = rotateAny)]
+pub fn rotate_any_rgba(
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+    degrees: f32,
+) -> Result<Frame, JsError> {
+    let img = Image::new(width as usize, height as usize, rgba).map_err(|e| JsError::new(&e))?;
+    Ok(Frame {
+        img: rotate_any(&img, degrees, [0, 0, 0, 0]),
+    })
 }
