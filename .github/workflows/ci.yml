@@ -31,9 +31,9 @@ jobs:
       - name: Install wasm-bindgen CLI (version pinned to the crate)
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
+      # build = wasm (generates src/wasm/kadr_core.js) + typecheck + vite build
       - run: npm run build
+      - run: npm run lint
 
   e2e:
     needs: web
