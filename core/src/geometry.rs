@@ -122,17 +122,31 @@ pub fn rotate_any(img: &Image, degrees: f32, fill: [u8; 4]) -> Image {
             let fx = sx - x0 as f32;
             let fy = sy - y0 as f32;
 
-            let i = (py * new_w + px) * 4;
-            for ch in 0..4 {
-                let v00 = sample_px(img, x0, y0, ch, fill);
-                let v10 = sample_px(img, x0 + 1, y0, ch, fill);
-                let v01 = sample_px(img, x0, y0 + 1, ch, fill);
-                let v11 = sample_px(img, x0 + 1, y0 + 1, ch, fill);
-                let top = v00 * (1.0 - fx) + v10 * fx;
-                let bot = v01 * (1.0 - fx) + v11 * fx;
-                let val = (top * (1.0 - fy) + bot * fy + 0.5) as u8;
-                data[i + ch] = val;
+            // Interpolate in premultiplied alpha, so a transparent `fill` does not
+            // bleed its colour into the edge (no dark halo around the rotated image).
+            let corners = [
+                (sample_px(img, x0, y0, fill), (1.0 - fx) * (1.0 - fy)),
+                (sample_px(img, x0 + 1, y0, fill), fx * (1.0 - fy)),
+                (sample_px(img, x0, y0 + 1, fill), (1.0 - fx) * fy),
+                (sample_px(img, x0 + 1, y0 + 1, fill), fx * fy),
+            ];
+            let mut acc = [0.0f32; 4];
+            for (p, wgt) in corners {
+                let a = p[3] as f32 / 255.0;
+                for ch in 0..3 {
+                    acc[ch] += p[ch] as f32 * a * wgt;
+                }
+                acc[3] += a * wgt;
             }
+            let i = (py * new_w + px) * 4;
+            if acc[3] > 0.0 {
+                for ch in 0..3 {
+                    data[i + ch] = (acc[ch] / acc[3] + 0.5).min(255.0) as u8;
+                }
+            } else {
+                data[i..i + 3].copy_from_slice(&fill[..3]);
+            }
+            data[i + 3] = (acc[3] * 255.0 + 0.5).min(255.0) as u8;
         }
     }
 
@@ -143,13 +157,12 @@ pub fn rotate_any(img: &Image, degrees: f32, fill: [u8; 4]) -> Image {
     }
 }
 
-/// Bilinear sample helper: returns the channel value at integer (x, y), or `fill[ch]` if out of bounds.
-fn sample_px(img: &Image, x: i32, y: i32, ch: usize, fill: [u8; 4]) -> f32 {
+/// Bilinear sample helper: returns the pixel at integer (x, y), or `fill` if out of bounds.
+fn sample_px(img: &Image, x: i32, y: i32, fill: [u8; 4]) -> [u8; 4] {
     if x < 0 || y < 0 || x as usize >= img.width || y as usize >= img.height {
-        fill[ch] as f32
+        fill
     } else {
-        let i = (y as usize * img.width + x as usize) * 4 + ch;
-        img.data[i] as f32
+        img.px(x as usize, y as usize)
     }
 }
 
@@ -280,7 +293,10 @@ mod tests {
                 let y = (cy as i32 + dy) as usize;
                 let a = r_any.px(x, y);
                 let b = r90.px(x, y);
-                for c in 0..4 {
+                // A fully transparent pixel has no meaningful colour after
+                // premultiplied interpolation: compare only its alpha.
+                let chans = if b[3] == 0 { 3..4 } else { 0..4 };
+                for c in chans {
                     assert!(
                         (a[c] as i32 - b[c] as i32).abs() <= 1,
                         "pixel ({},{}) ch{}: {} vs {}",
@@ -293,6 +309,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rotate_any_transparent_fill_has_no_dark_halo() {
+        let src = Image::filled(20, 20, [255, 255, 255, 255]);
+        let r = rotate_any(&src, 30.0, [0, 0, 0, 0]);
+        for p in r.data.chunks(4) {
+            if p[3] > 0 {
+                assert_eq!(&p[..3], &[255, 255, 255], "edge pixel {p:?}");
+            }
+        }
+        assert!(r.data.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
     }
 
     #[test]
